@@ -1,0 +1,93 @@
+<?php
+
+function restfirst_schema () 
+{
+	$schema['firster_job'] = array (
+		'description' => t('Table for available jobs from HR Boss'),
+		'fields' => array (
+			'id' => array (
+				'description' => t('Table row primary key'),
+				'type' => 'serial',
+				'size' => 'big',
+				'unsigned' => TRUE,
+				'not null' => TRUE,
+			),
+			'job_id' => array (
+				'description' => t('Job ID from HR Boss'),
+				'type' => 'int',
+				'size' => 'big',
+				'unsigned' => TRUE,
+				'not null' => TRUE,
+				'default' => 0,
+			),
+			'name' => array (
+				'description' => t('Job title'),
+				'type' => 'varchar',
+				'length' => 255,
+				'not null' => TRUE,
+				'default' => '',
+			),
+			'business_unit' => array (
+				'description' => t('Business Unit'),
+				'type' => 'varchar',
+				'length' => 255,
+			),
+			'location_id' => array (
+				'description' => t('Location ID'),
+				'type' => 'int',
+			),
+			'location_name' => array (
+				'description' => t('Location name'),
+				'type' => 'varchar',
+				'length' => 255,
+			),
+			'vertical_id' => array (
+				'description' => t('Vertical ID'),
+				'type' => 'int',
+			),
+			'vertical_name' => array (
+				'description' => t('Vertical name'),
+				'type' => 'varchar',
+				'length' => 255,
+			),
+			'full_description' => array (
+				'description' => t('Full job description'),
+				'type' => 'text',
+			),
+			'public_description' => array (
+				'description' => t('Public job description'),
+				'type' => 'text',
+			),
+			'latest_status' => array (
+				'description' => t('Latest job status'),
+				'type' => 'int',
+			),
+			'job_type' => array (
+				'description' => t('Job type'),
+				'type' => 'int',
+			),
+			'position_type' => array (
+				'description' => t('Position type'),
+				'type' => 'int',
+			),
+			'employment_type' => array (
+				'description' => t('Employment type'),
+				'type' => 'int',
+			),
+			'headcount_open_date' => array (
+				'description' => t('Headcount open date'),
+				'mysql_type' => 'datetime',
+			),
+			'headcount_close_date' => array (
+				'description' => t('Headcount close date'),
+				'mysql_type' => 'datetime',
+			),
+		),
+		'primary key' => array ('id'),
+		'indexes' => array (
+			'job_name_date' => array ('name', 'headcount_open_date'),
+		),
+	);
+
+	return $schema;
+}

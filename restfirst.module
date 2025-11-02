@@ -1,0 +1,2531 @@
+<?php
+
+/*** MODULE STRUCTURE ***
+
+1. Static Variables
+2. Menu: hook_menu
+3. Blocks
+   3.1 hook_block_info
+   3.2 hook_block_configure
+   3.3 hook_block_save
+   3.4 hook_block_view
+   3.5 hook_preprocess_block
+4. Pages / Forms
+   4.1 Job Application page
+   4.2 Job Application form (rendered in Job Application page)
+       4.2.1 Render form with data from HR Boss API
+       4.2.3 Validate form data
+       4.2.4 Submit form data to HR Boss API
+             4.2.4.1 File upload / POST
+             4.2.4.2 Form fields POST
+   4.3 Job Openings page
+   4.4 Job Details page
+   4.5 Job Search form (block)
+   4.6 Job Search Result page
+5. Web Service Client module interation functions
+6. Permissions: hook_permission
+7. Form alter: hook_form_alter
+8. Miscellaneous helper functions
+8. Debugging / development functions
+
+/*************************************************************/
+
+/* 1. STATIC VARIABLES */
+define ("LOG_API_RESPONSE", true);
+
+/* required by HR Boss when retrieving the job application form data */
+define ("INDIGO_SESSION_ID", "dGltLmpveW50QGZpdG5lc3NmaXJzdC5jb20ubXk7M0ZWMjJraXI2MzFvO2ZpdG5lc3NmaXJzdDtodHRwczovL2ZpdG5lc3NmaXJzdC5oaXJpbmdib3NzLmNvbQ==");
+
+define ("ARG_LOC_ALL", "ALL");
+define ("URL_PATH_JOBS", "jobs");
+define ("TITLE_JOBS", "Job Openings");
+
+define ("URL_PATH_JOBS_SEARCHRESULT", "jobs/search");
+define ("TITLE_JOBS_RESULT", "Jobs search result");
+
+define ("URL_PATH_JOB_DETAIL", "job");
+
+define ("URL_PATH_JOB_APPLY", "job/%/apply");
+define ("TITLE_JOB_APPLY", "Job application form");
+
+define ("URL_PATH_JOB_APPLY_COMPLETE", "job/%/complete");
+define ("TITLE_JOB_APPLY_COMPLETE", "Application completed");
+define ("TITLE_JOB_APPLY_FAILURE", "Unable to complete application");
+
+define ("URL_PATH_DEBUG", "restfirst/debug");
+define ("TITLE_DEBUG", "REST First - Debug");
+
+define ("URL_ADMIN_RESTFIRST", "admin/config/restfirst");
+define ("TITLE_ADMIN_RESTFIRST", "Fitness First");
+
+define ("LABEL_CHANGE_COUNTRY", "Change country");
+
+define ("URL_REST_UPLOADDOCUMENT", "careersiteUploadDocument.do");
+define ("URL_REST_SUBMITCANDIDATE", "careersiteSubmitCandidate.do");
+
+define ("VAR_BKG_JOBSEARCH", "restfirst_jobsearch_bkg_img");
+define ("VAR_BKG_CAREERPATH", "restfirst_careerpath_bkg_img");
+define ("VAR_BKG_TESTIMONIAL", "restfirst_testimonial_bkg_img");
+define ("VAR_JOBLIST_LIMIT", "restfirst_list_limit");
+define ("VAR_JOBLIST_LABEL_SHOWALL", "restfirst_show_all_link");
+define ("VAR_FEATUREDJOB_LIST", "restfirst_featured_jobs_checklist");
+define ("VAR_FEATUREDJOB_LIST_EXCL", "restfirst_unfeatured_jobs_checklist");
+define ("VAR_TESTIMONIAL_LABEL_MORELINK", "restfirst_testimonial_label_morelink");
+define ("VAR_NEWS_LIMIT", "restfirst_news_count");
+define ("VAR_NEWS_LABEL_MORELINK", "restfirst_news_label_morelink");
+define ("VAR_CAREERPATH_LIST", "restfirst_career_path_list");
+define ("VAR_CAREERPATH_BODY", "restfirst_career_path_body");
+define ("VAR_CAREERPATH_LABEL_QUIZ", "restfirst_career_path_quizlabel");
+define ("VAR_CAREERPATH_LINK_QUIZ", "restfirst_career_path_quiz_link");
+
+define ("BLOCK_SEARCH", "restfirst_search_block");
+define ("BLOCK_JOBLIST", "restfirst_joblist_block");
+define ("BLOCK_SOCIAL", "restfirst_domain_social_block");
+define ("BLOCK_COUNTRY_SELECT", "restfirst_domain_select_block");
+define ("BLOCK_CAREERPATH", "restfirst_career_path_block");
+define ("BLOCK_TESTIMONIAL", "restfirst_testimonial_block");
+define ("BLOCK_NEWS", "restfirst_news_block");
+
+define ("FORMAT_DATE_DB", "Y-m-d H:i:s");
+define ("FORMAT_DATE_HUMAN", "Y M d H:i:s");
+define ("FORMAT_DATE_HUMAN_DAY", "d M Y");
+define ("FORMAT_DATE_HRBOSS", "d-m-Y");
+
+define ("FORM_CANDIDATE_DOCUMENT", "candidateDocument");
+define ("FORM_JOB_ID", "jobId");
+
+define ("REGEX_SITENAME_NAME", "/[FfitnesrAa\s]+\-\s(.+)/");
+
+// if form mapField name does not match predefined values type
+define ("FORM_MAPFIELD", serialize ([
+	'country' => "personalCountry",
+]));
+
+// organise candidate submission JSON data into separate groups to be accepted by HR Boss
+define ("FORM_UNDEFINED_FIELD_SET", serialize ([
+	'candidateEducation' => array (
+		'name' => "Education Information",
+		'fields' => array (
+			"education",
+			"school_name",
+			"qualification",
+			"degree_name",
+			"start_date",
+			"graduation_date",
+			"gpa",
+			"major",
+			"minor",
+		),
+	),
+	'candidateLanguage' => array (
+		'name' => "Language Proficiency",
+		'fields' => array (
+			"languageCode",
+			"level",
+		),
+	),
+]));
+
+// exclude these fields from submission JSON to HR Boss
+define ("FORM_EXCLUDE_FIELDS", serialize ([
+	'id',
+	'domain',
+	'submit',
+	'form_build_id',
+  'form_token',
+  'form_id',
+  'op',
+  'jobId',
+]));
+
+// social media icons
+define ("FORM_DOMAIN_SOCIAL", serialize ([
+	'fb' => array ('name' => "Facebook", 'class' => "icon-facebook-official"),
+	'tw' => array ('name' => "Twitter", 'class' => "icon-twitter"),
+	'yt' => array ('name' => "YouTube", 'class' => "icon-youtube4"),
+	'li' => array ('name' => "LinkedIn", 'class' => "icon-linkedin2"),
+]));
+
+// default flag icons for country dropdown
+define ("OPT_DOMAIN_FLAG", serialize ([
+	'as' => array ('name' => "Asia Regional Office (Malaysia)", 'flag' => "flag_ff.jpg"),
+	'mys' => array ('name' => "Malaysia", 'flag' => "flag_my.jpg"),
+	'sgp' => array ('name' => "Singapore", 'flag' => "flag_sg.jpg"),
+	'tha' => array ('name' => "Thailand", 'flag' => "flag_th.jpg"),
+	'idn' => array ('name' => "Indonesia", 'flag' => "flag_id.jpg"),
+	'phl' => array ('name' => "Philippines", 'flag' => "flag_ph.jpg"),
+	'hkg' => array ('name' => "Hong Kong", 'flag' => "flag_hk.jpg"),
+]));
+
+// default background images for front page blocks
+define ("OPT_DEFAULT_BKG_IMAGE", serialize ([
+	'search' => "header_home.jpg",
+	'careerpath' => "bg_home_careerpath.jpg",
+	'testimonial' => "bg_home_testimonial.jpg",
+]));
+
+/*************************************************************/
+
+/*** 2. hook_menu Implementation ***/
+/* Defines URLs and entry points into the module */
+function restfirst_menu ()
+{
+	$items[URL_PATH_JOBS] = array (
+		'title' => t (TITLE_JOBS),
+		'page callback' => "restfirst_page_jobs",
+		'access arguments' => array ("access content"),
+		'access callback' => TRUE,
+		'type' => MENU_NORMAL_ITEM,
+		'menu_name' => "main-menu",
+	);
+
+	$items[URL_PATH_JOBS_SEARCHRESULT] = array (
+		'title' => t (TITLE_JOBS_RESULT),
+		'page callback' => "restfirst_page_jobs_searchresult",
+		'access arguments' => array ("access content"),
+		'access callback' => TRUE,
+		'type' => MENU_NORMAL_ITEM,
+	);
+
+	$items[URL_PATH_JOB_DETAIL] = array (
+		'page callback' => "restfirst_page_job_detail",
+		'access arguments' => array ("access content"),
+		'access callback' => TRUE,
+		'type' => MENU_NORMAL_ITEM,
+	);
+
+	$items[URL_PATH_JOB_APPLY] = array (
+		'page callback' => "restfirst_page_job_apply",
+		'access arguments' => array ("access content"),
+		'access callback' => TRUE,
+		'type' => MENU_NORMAL_ITEM,
+	);
+
+	$items[URL_PATH_JOB_APPLY_COMPLETE] = array (
+		'page callback' => "restfirst_page_job_apply_complete",
+		'access arguments' => array ("access content"),
+		'access callback' => TRUE,
+		'type' => MENU_NORMAL_ITEM,
+	);
+
+	$items[URL_PATH_DEBUG] = array (
+		'page callback' => "restfirst_page_debug",
+		'access arguments' => array ("access content"),
+		'access callback' => TRUE,
+		'type' => MENU_NORMAL_ITEM,
+	);
+
+	return $items;
+}
+
+/*************************************************************/
+
+/*** 3.1 hook_block_info Implementation ***/
+/* Defines available blocks in this module */
+function restfirst_block_info ()
+{
+	$blocks = array ();
+	
+	$blocks[BLOCK_SEARCH] = array (
+		'info' => t ('Fitness Firsters - Job Search'),
+	);
+	
+	$blocks[BLOCK_JOBLIST] = array (
+		'info' => t ('Fitness Firsters - Featured Jobs'),
+	);
+
+	$blocks[BLOCK_SOCIAL] = array (
+		'info' => t ("Fitness Firsters - Social Media"),
+	);
+
+	$blocks[BLOCK_COUNTRY_SELECT] = array (
+		'info' => t ("Fitness Firsters - Country Switcher"),
+	);
+
+	$blocks[BLOCK_CAREERPATH] = array (
+		'info' => t ("Fitness Firsters - Career Paths"),
+	);
+
+	$blocks[BLOCK_TESTIMONIAL] = array (
+		'info' => t ("Fitness Firsters - Testimonials"),
+	);
+
+	$blocks[BLOCK_NEWS] = array (
+		'info' => t ("Fitness Firsters - News"),
+	);
+
+	return $blocks;
+}
+
+/*************************************************************/
+
+/*** 3.2 hook_block_configure Implementation ***/
+/* Provides additional configuration options for specific blocks in Admin > Structure > Blocks */
+function restfirst_block_configure ($delta = "")
+{
+	$form = array ();
+	switch ($delta)
+	{
+		case BLOCK_JOBLIST:
+			$form = _restfirst_joblist_block_setup ();
+			break;
+
+		case BLOCK_SEARCH:
+			$form = _restfirst_search_block_setup ();
+			break;
+
+		case BLOCK_COUNTRY_SELECT:
+			$form = _restfirst_domain_select_block_setup ();
+			break;
+
+		case BLOCK_SOCIAL:
+			$form = _restfirst_domain_social_block_setup ();
+			break;
+
+		case BLOCK_CAREERPATH:
+			$form = _restfirst_career_path_block_setup ();
+			break;
+
+		case BLOCK_TESTIMONIAL:
+			$form = _restfirst_testimonial_block_setup ();
+			break;
+
+		case BLOCK_NEWS:
+			$form = _restfirst_news_block_setup ();
+			break;
+
+		default:
+			break;
+	}
+
+	return $form;
+}
+
+function _restfirst_news_block_setup ()
+{
+	$form = array ();
+
+	$form[VAR_NEWS_LIMIT] = array (
+		'#type' => "textfield",
+		'#title' => t ("Number of news headlines to display"),
+		'#default_value' => variable_get (VAR_NEWS_LIMIT, 3),
+	);
+
+	$form[VAR_NEWS_LABEL_MORELINK] = array (
+		'#type' => "textfield",
+		'#title' => t ("Read more label"),
+		'#default_value' => variable_get (VAR_NEWS_LABEL_MORELINK, "More news"),
+	);
+
+	return $form;
+}
+
+function _restfirst_testimonial_block_setup ()
+{
+	$form = array ();
+
+	$form[VAR_BKG_TESTIMONIAL] = array (
+		'#type' => 'media',
+    '#tree' => TRUE,
+    '#title' => t ("Background image"),
+    '#description' => t ("Upload a <strong>705px &times; 350px</strong> background image for the Testimonial block."),
+    '#default_value' => variable_get (VAR_BKG_TESTIMONIAL, NULL),
+    '#media_options' => array (
+      'global' => array (
+        'file_extensions' => "jpg png gif", // File extensions
+        'max_filesize' => "8 MB",
+        'file_directory' => "", // Will be a subdirectory of the files directory
+        'types' => array ("image"), // Refers to a file_entity bundle (such as audio, video, image, etc.)
+      ),  
+    ),  
+	);
+
+	$form[VAR_TESTIMONIAL_LABEL_MORELINK] = array (
+		'#type' => "textfield",
+		'#title' => t ("Read more label"),
+		'#default_value' => variable_get (VAR_TESTIMONIAL_LABEL_MORELINK, "More stories"),
+	);
+
+	return $form;
+	
+}
+
+function _restfirst_career_path_block_setup ()
+{
+	$form = array ();
+	
+	$form[VAR_BKG_CAREERPATH] = array (
+		'#type' => 'media',
+    '#tree' => TRUE,
+    '#title' => t ("Background image"),
+    '#description' => t ("Upload a <strong>800px &times; 350px</strong> background image for the Career Path block."),
+    '#default_value' => variable_get (VAR_BKG_CAREERPATH, NULL),
+    '#media_options' => array (
+      'global' => array (
+        'file_extensions' => "jpg png gif", // File extensions
+        'max_filesize' => "8 MB",
+        'file_directory' => "", // Will be a subdirectory of the files directory
+        'types' => array ("image"), // Refers to a file_entity bundle (such as audio, video, image, etc.)
+      ),  
+    ),  
+	);
+	
+	$form[VAR_CAREERPATH_LIST] = array (
+		'#type' => "textarea",
+		'#title' => t ("Career Paths"),
+		'#description' => t ("Enter the Career Path categories, each on a new line."),
+		'#default_value' => variable_get_value (VAR_CAREERPATH_LIST),
+	);
+
+	/*
+	$defaults = array(
+    'value' => "Unsure which career path suits you?",
+    'format' => filter_default_format(),
+  );
+  $restfirst_career_path_body = variable_get(VAR_CAREERPATH_BODY, $defaults);
+
+	$form[VAR_CAREERPATH_BODY] = array(
+    '#type' => 'text_format',
+    '#title' => t('Content'),
+    '#default_value' => $restfirst_career_path_body['value'],
+    '#format' => $restfirst_career_path_body['format'],
+  );
+  */
+	$form[VAR_CAREERPATH_BODY] = array (
+    '#type' => 'textarea',
+    '#title' => t('Content'),
+    '#default_value' => variable_get_value (VAR_CAREERPATH_BODY),
+  );
+
+  $form[VAR_CAREERPATH_LABEL_QUIZ] = array (
+    '#type' => 'textfield',
+    '#title' => t('Quiz label'),
+    '#default_value' => variable_get_value (VAR_CAREERPATH_LABEL_QUIZ),
+  );
+
+  $form[VAR_CAREERPATH_LINK_QUIZ] = array (
+    '#type' => 'entityreference',
+    '#title' => t('Quiz page'),
+    '#era_entity_type' => 'node',
+    '#default_value' => variable_get (VAR_CAREERPATH_LINK_QUIZ, NULL),
+    '#description' => "Enter the page to link the quiz link to.",
+  );
+
+	return $form;
+}
+
+function _restfirst_featured_jobs_checklist_build ($joblist)
+{
+	$loc_fullname = _restfirst_get_domain_fullname ();
+
+	$retarr = [];
+	foreach ($joblist as $job)
+	{
+		$jobloc = _restfirst_extract_location ($job['locationName']);
+		$label = $job['name'] . ' <em class="medium-grey"> &mdash; ';
+		$label .= $jobloc['name'];
+		$label .= ', ';
+		$label .= $loc_fullname[strtolower($jobloc['code'])];
+		$label .= '</em>';
+		$retarr[$job['id']] = $label;
+	}
+
+	return $retarr;
+}
+
+function _restfirst_joblist_diff ($alljobs, $subjobs)
+{
+	$retarr = [];
+	foreach ($alljobs as $job)
+	{
+		$searchresult = _restfirst_mdarray_search ($subjobs, 'id', $job['id']);
+		if (count ($searchresult) == 0)
+		{
+			$retarr[] = $job;
+		}
+	}
+
+	return $retarr;
+}
+
+function _restfirst_featured_jobs_checklist_prepare ()
+{
+	global $user;
+
+	$alljobs = _restfirst_get_api_jobs ();
+	$retarr = [];
+
+	// if (!array_key_exists (3, $user->roles))
+	if (user_access ("manage other domain joblist") !== TRUE)
+	{
+		$domjobs = [];
+		$user_domains = domain_get_user_domains ($user);
+		
+		foreach ($user_domains as $id => $value)
+		{
+			$dom_code = strtoupper (domain_load ($id)['machine_name']);
+			$domjobs = array_merge ($domjobs, _restfirst_filter_jobs_by_domain ($alljobs, $dom_code));
+		}
+
+		$remainderjobs = _restfirst_joblist_diff ($alljobs, $domjobs);
+	
+		$retarr['opt'] = _restfirst_featured_jobs_checklist_build ($domjobs);
+		$retarr['rem'] = _restfirst_featured_jobs_checklist_build ($remainderjobs);
+	}
+	else
+	{
+		$retarr['opt'] = _restfirst_featured_jobs_checklist_build ($alljobs);
+	}
+
+	$checkjobs = variable_get (VAR_FEATUREDJOB_LIST, NULL);
+	$retarr['checked'] = is_array ($checkjobs) ? $checkjobs : [];
+
+	return $retarr;
+}
+
+function _restfirst_joblist_block_setup ()
+{
+	$form = array ();
+
+	$checkjobset = _restfirst_featured_jobs_checklist_prepare ();
+
+	$form['restfirst_featured_jobs_fieldset'] = array (
+		'#type' => "fieldset",
+		'#title' => t ("Featured Jobs"),
+		'#collapsible' => TRUE,
+		'#collapsed' => FALSE,
+	);
+
+	if (isset ($checkjobset['opt']) && count ($checkjobset['opt']) > 0)
+	{
+		$form['restfirst_featured_jobs_fieldset']['got_access'] = array (
+			'#markup' => '<div class="checklist-section">' . t ("Feature the following jobs on the front page. If none are selected, the number of jobs stated in the <em>display count</em> field will be displayed:") . '</div>',
+		);
+
+		$form['restfirst_featured_jobs_fieldset'][VAR_FEATUREDJOB_LIST] = array (
+			'#type' => "checkboxes",
+			'#options' => $checkjobset['opt'],
+			'#default_value' => isset ($checkjobset['checked']) ? $checkjobset['checked'] : [],
+			'#attributes' => array ('class' => array ("featured-checklist")),
+		);
+	}
+	else
+	{
+		$form['restfirst_featured_jobs_fieldset']['got_access'] = array (
+			'#markup' => '<div class="checklist-section">' . t ("There are no available jobs for the country you are assigned to.") . '</div>',
+		);
+	}
+
+	// Featured Jobs list for countries that the user does not have permission to manage:
+	if (isset ($checkjobset['rem']))
+	{
+		$form['restfirst_featured_jobs_fieldset']['no_access'] = array (
+			'#markup' => '<div class="checklist-section disabled">' . t ("Featured jobs for other countries:") . '</div>',
+		);
+
+		$form['restfirst_featured_jobs_fieldset'][VAR_FEATUREDJOB_LIST_EXCL] = array (
+			'#type' => "checkboxes",
+			'#options' => $checkjobset['rem'],
+			'#default_value' => isset ($checkjobset['checked']) ? $checkjobset['checked'] : [],
+			'#attributes' => array ('class' => array ("featured-checklist disabled")),
+			'#disabled' => TRUE,
+		);
+	}
+
+	$form[VAR_JOBLIST_LIMIT] = array (
+		'#type' => "textfield",
+		'#title' => t ('Display count'),
+		'#description' => t ("The maximum number of jobs to display in the block."),
+		'#default_value' => variable_get (VAR_JOBLIST_LIMIT, 5),
+	);
+
+	$form[VAR_JOBLIST_LABEL_SHOWALL] = array (
+		'#type' => "checkbox",
+		'#title' => t ('Display link to all jobs'),
+		'#default_value' => variable_get (VAR_JOBLIST_LABEL_SHOWALL, false),
+	);
+
+	return $form;
+}
+
+function _restfirst_search_block_setup ()
+{
+	$form = array ();
+	$form[VAR_BKG_JOBSEARCH] = array (
+		'#type' => 'media',
+    '#tree' => TRUE,
+    '#title' => t ("Background image"),
+    '#description' => t ("Upload a <strong>1200px &times; 500px</strong> background image for the job search block."),
+    '#default_value' => variable_get (VAR_BKG_JOBSEARCH, NULL),
+    '#media_options' => array (
+      'global' => array (
+        'file_extensions' => "jpg png gif", // File extensions
+        'max_filesize' => "8 MB",
+        'file_directory' => "", // Will be a subdirectory of the files directory
+        'types' => array ("image"), // Refers to a file_entity bundle (such as audio, video, image, etc.)
+      ),  
+    ),  
+	);
+
+	return $form;
+}
+
+function _restfirst_domain_select_block_setup ()
+{
+	$retform = array ();
+	$alldoms = domain_domains ();
+
+	$retform['restfirst_country_flags'] = array (
+		'#type' => "fieldset",
+		'#title' => t ("Country flags"),
+		'#description' => t ("Leave blank to use default country flag icons."),
+		'#attributes' => array (),
+		'#collapsible' => TRUE,
+		'#collapsed' => TRUE,
+	);
+
+	foreach ($alldoms as $domain)
+	{
+		$regioname = _restfirst_extract_region_name ($domain['sitename']);
+
+		$retform['restfirst_country_flags']['restfirst_cf_' . $domain['machine_name']] = array (
+			'#type' => 'media',
+	    '#tree' => TRUE,
+	    '#title' => t ("Country flag image for " . $regioname),
+	    '#description' => t ("Upload a <strong>170px &times; 100px</strong> image file for <em>" . $domain['sitename'] . "</em>."),
+	    '#default_value' => variable_get ('restfirst_cf_' . $domain['machine_name'], NULL),
+	    '#media_options' => array (
+	      'global' => array (
+	        'file_extensions' => "jpg png gif", // File extensions
+	        'max_filesize' => "8 MB",
+	        'file_directory' => "", // Will be a subdirectory of the files directory
+	        'types' => array ("image"), // Refers to a file_entity bundle (such as audio, video, image, etc.)
+	      ),  
+	    ),
+		);
+
+	}
+
+	return $retform;
+}
+
+function _restfirst_domain_social_block_setup ()
+{
+	$retform = array ();
+	$socials = unserialize (FORM_DOMAIN_SOCIAL);
+
+	$alldoms = domain_domains ();
+
+	$retform['restfirst_ds_'] = array (
+		'#type' => "vertical_tabs",
+	);
+
+	foreach ($alldoms as $domain)
+	{
+		$retform['restfirst_ds_']['restfirst_ds_set_' . $domain['machine_name']] = array (
+			'#type' => "fieldset",
+			'#title' => t (_restfirst_extract_region_name ($domain['sitename'])),
+			'#description' => t ("Settings for ") . " <b>" . $domain['subdomain'] . "</b>",
+			'#attributes' => array (
+				'class' => array ("inline-textfield"),
+			),
+		);
+
+		foreach ($socials as $id => $item)
+		{
+			$retform['restfirst_ds_']['restfirst_ds_set_' . $domain['machine_name']]['restfirst_ds_' . $domain['machine_name'] . '_' . $id] = array (
+				'#type' => "textfield",
+				'#title' => t ($item['name']),
+				'#default_value' => variable_get ('restfirst_ds_' . $domain['machine_name'] . '_' . $id, NULL),
+			);
+		}
+
+	}
+
+	return $retform;
+
+}
+
+/*************************************************************/
+
+/*** 3.3 hook_block_save Implementation ***/
+/* Saves block configuration settings */
+function restfirst_block_save ($delta = "", $edit = array()) 
+{
+	switch ($delta)
+	{
+		case BLOCK_JOBLIST:
+			_restfirst_joblist_block_setup_save ($edit);
+			break;
+
+		case BLOCK_SEARCH:
+			_restfirst_search_block_setup_save ($edit);
+			break;
+
+		case BLOCK_SOCIAL:
+			_restfirst_domain_social_block_setup_save ($edit);
+			break;
+
+		case BLOCK_COUNTRY_SELECT:
+			_restfirst_domain_select_block_setup_save ($edit);
+			break;
+
+		case BLOCK_CAREERPATH:
+			_restfirst_career_path_block_setup_save ($edit);
+			break;
+
+		case BLOCK_TESTIMONIAL:
+			_restfirst_testimonial_block_setup_save ($edit);
+			break;
+
+		case BLOCK_NEWS:
+			_restfirst_news_block_setup_save ($edit);
+			break;
+
+		default:
+			break;
+	}
+
+}
+
+function _restfirst_joblist_block_setup_save ($form)
+{
+	variable_set (VAR_JOBLIST_LIMIT, $form[VAR_JOBLIST_LIMIT]);
+	variable_set (VAR_JOBLIST_LABEL_SHOWALL, $form[VAR_JOBLIST_LABEL_SHOWALL]);
+	$featured_jobs = [];
+
+	foreach ($form[VAR_FEATUREDJOB_LIST] as $id => $value)
+	{
+		if ($value != 0)
+		{
+			$featured_jobs[] = $value;
+		}
+	}
+
+	if (isset ($form[VAR_FEATUREDJOB_LIST_EXCL]))
+	{
+		foreach ($form[VAR_FEATUREDJOB_LIST_EXCL] as $id => $value)
+		{
+			if ($value != 0)
+			{
+				$featured_jobs[] = $value;
+			}
+		}
+	}
+
+	variable_set (VAR_FEATUREDJOB_LIST, $featured_jobs);
+}
+
+function _restfirst_search_block_setup_save ($form)
+{
+	variable_set (VAR_BKG_JOBSEARCH, $form[VAR_BKG_JOBSEARCH]);
+}
+
+function _restfirst_testimonial_block_setup_save ($form)
+{
+	variable_set (VAR_BKG_TESTIMONIAL, $form[VAR_BKG_TESTIMONIAL]);
+	variable_set (VAR_TESTIMONIAL_LABEL_MORELINK, $form[VAR_TESTIMONIAL_LABEL_MORELINK]);
+}
+
+function _restfirst_news_block_setup_save ($form)
+{
+	variable_set (VAR_NEWS_LIMIT, $form[VAR_NEWS_LIMIT]);
+	variable_set (VAR_NEWS_LABEL_MORELINK, $form[VAR_NEWS_LABEL_MORELINK]);
+}
+
+function _restfirst_career_path_block_setup_save ($form)
+{
+	variable_set (VAR_BKG_CAREERPATH, $form[VAR_BKG_CAREERPATH]);
+	variable_set (VAR_CAREERPATH_LIST, $form[VAR_CAREERPATH_LIST]);
+	variable_set (VAR_CAREERPATH_BODY, $form[VAR_CAREERPATH_BODY]);
+	variable_set (VAR_CAREERPATH_LABEL_QUIZ, $form[VAR_CAREERPATH_LABEL_QUIZ]);
+	variable_set (VAR_CAREERPATH_LINK_QUIZ, $form[VAR_CAREERPATH_LINK_QUIZ]);
+}
+
+function _restfirst_domain_select_block_setup_save ($form)
+{
+	$alldoms = domain_domains ();
+	foreach ($alldoms as $domain)
+	{
+		$domachiname = $domain['machine_name'];
+		if (isset ($form['restfirst_cf_' . $domachiname]))
+		{
+			variable_set ('restfirst_cf_' . $domachiname, $form['restfirst_cf_' . $domachiname]);
+		}
+	}
+}
+
+function _restfirst_domain_social_block_setup_save ($form)
+{
+	$alldoms = domain_domains ();
+	$socials = unserialize (FORM_DOMAIN_SOCIAL);
+
+	// iterate through all available domains
+	foreach ($alldoms as $domain)
+	{
+		// iterate through each social media field in each domain
+		foreach ($socials as $id => $item)
+		{
+			// is it filled?
+			if (isset ($form['restfirst_ds_' . $domain['machine_name'] . '_' . $id]))
+			{
+				// save it
+				variable_set ('restfirst_ds_' . $domain['machine_name'] . '_' . $id, $form['restfirst_ds_' . $domain['machine_name'] . '_' . $id]);
+			}
+		}
+	}
+}
+
+/*************************************************************/
+
+/*** 3.4 hook_block_view Implementation ***/
+/* Renders block content for display */
+function restfirst_block_view ($delta = "")
+{
+	$block = array ();
+
+	switch ($delta)
+	{
+		case BLOCK_SEARCH:
+			$block = _restfirst_search_block_render ($delta);
+			break;
+
+		case BLOCK_JOBLIST:
+			$block = _restfirst_joblist_block_render ($delta);
+			break;
+
+		case BLOCK_SOCIAL:
+			$block = _restfirst_domain_social_block_render ();
+			break;
+
+		case BLOCK_COUNTRY_SELECT:
+			$block = _restfirst_domain_select_block_render ();
+			break;
+
+		case BLOCK_CAREERPATH:
+			$block = _restfirst_career_path_block_render ($delta);
+			break;
+
+		case BLOCK_TESTIMONIAL:
+			$block = _restfirst_testimonial_block_render ($delta);
+			break;
+
+		case BLOCK_NEWS:
+			$block = _restfirst_news_block_render ($delta);
+			break;
+	}
+
+	return $block;
+}
+
+function _restfirst_filter_joblist_by_featured ($joblist)
+{
+	$retarr = [];
+	$featured = variable_get (VAR_FEATUREDJOB_LIST, NULL);
+	
+	if ($featured == NULL || !is_array ($featured))
+	{
+		return $joblist;
+	}
+
+	foreach ($joblist as $job)
+	{
+		if (is_array($featured) && in_array ($job['id'], $featured))
+		{
+			$retarr[] = $job;
+		}
+	}
+
+	return $retarr;
+}
+
+function _restfirst_joblist_block_render ($delta)
+{
+	$block = block_load ('restfirst', $delta);
+	$block_title = ($block->title == "") ? t ("Featured Jobs") : t ($block->title);
+	$block = array ('subject' => t ($block_title));
+
+	$domainjoblist = _restfirst_filter_jobs_by_domain (_restfirst_get_api_jobs ());
+	$filteredjoblist = _restfirst_filter_joblist_by_featured ($domainjoblist);
+
+	if (count ($filteredjoblist) == 0)
+	{
+		$joblist = $domainjoblist;
+	}
+	else
+	{
+		$joblist = $filteredjoblist;
+	}
+
+	$markup = _restfirst_format_jobs_block_content ($joblist);
+	
+	if (count ($joblist) > 0)
+	{
+		$block['content'] = array ('#markup' => $markup);
+	}
+	else
+	{
+		$block['content'] = array ('#markup' => '<div>' . t ("There are no jobs available currently.") . '</div>');		
+	}
+
+	return $block;
+}
+
+function _restfirst_news_block_render ($delta)
+{
+	global $base_url;
+
+	$block = block_load ('restfirst', $delta);
+	$block_title = ($block->title == "") ? t ("News") : t ($block->title);
+	$block_news_markup = _restfirst_views_block_content_render ('news', 'views_block_news', variable_get (VAR_NEWS_LIMIT, 3));
+	// Read more link class
+	$options = array(
+		"attributes" => array(
+			"class" => "btn__readmore"
+		)
+	);
+
+	$block_markup = '<div class="block-content news">';	
+	// $block_markup .= _restfirst_news_get_block_view ();
+	$block_markup .= $block_news_markup;
+	$block_markup .= '<div class="readmore">' . l (variable_get (VAR_NEWS_LABEL_MORELINK), $base_url . "/article", $options) . '</div>';
+	$block_markup .= '</div>';
+
+	$block = array (
+		'content' => array (
+			'#markup' => $block_markup,
+		),
+		'subject' => t ($block_title),
+	);
+
+	return $block;
+}
+
+function _restfirst_testimonial_block_render ($delta = "")
+{
+	global $base_url;
+  $block = block_load ('restfirst', $delta);
+
+	$image = variable_get (VAR_BKG_TESTIMONIAL, NULL);
+	if ($image != NULL)
+	{
+		
+		$image_file = file_load ($image);
+		$image_file_url = file_create_url ($image_file->uri);
+	}
+	else
+	{
+		$images = unserialize (OPT_DEFAULT_BKG_IMAGE);
+		$image_file_url = _restfirst_get_theme_image ($images['testimonial']);
+	}
+
+	//$image_block_markup = '<div class="content-mask right"></div>';
+
+	//$block_markup = $image_block_markup;
+
+	$testmonial_markup = _restfirst_views_block_content_render ('testimonials', 'views_block_testimonials', 1);	
+
+	$block_markup = $testmonial_markup;
+	// $block_markup .= '<div class="readmore">' . l (variable_get (VAR_TESTIMONIAL_LABEL_MORELINK), $base_url . "/testimonial") . '</div>';
+	$options = array(
+		"attributes" => array(
+			"class" => "btn__readmore"
+		)
+	);
+	$block_markup .= '<div class="readmore">' . l (variable_get (VAR_TESTIMONIAL_LABEL_MORELINK), $base_url . "/testimonial", $options) . '</div>';
+
+	$block = array (
+		'content' => array (
+			'#markup' => $block_markup,
+		),
+    'subject' => ($block->title) ? $block->title : t ("Testimonial"),
+	);
+
+  $block_html_id = 'block-restfirst-' . str_replace ('_', '-', $delta);
+  $block_css = '#' . $block_html_id . '{ background-image: url(' . $image_file_url . '); }';
+  //drupal_add_css ($block_css, array ('group' => CSS_THEME, 'type' => "inline"));
+
+	return $block;
+}
+
+function _restfirst_career_path_block_render ($delta = "")
+{
+  $block = block_load ('restfirst', $delta);
+	$career_list = explode (PHP_EOL, variable_get (VAR_CAREERPATH_LIST));
+
+	$content_markup = '<div class="float-content stripe-container career-path">';
+	$content_markup .= '<div class="stripe-content stripe left"></div>';
+	$content_markup .= '<div class="stripe-content content-container">';
+	
+	$content_markup .= '<ul class="career-path-ul">';
+	$leftborder = '<div class="arrow-border left"></div>';
+	$rightborder = '<div class="arrow-border right"></div>';
+	foreach ($career_list as $career_path_item)
+	{
+		$content_markup .= '<li>' . $leftborder . '<div class="career-path-item">' . $career_path_item . '</div>'. $rightborder . '</li>';
+	}
+	$content_markup .= '</ul>';
+
+	$quiz_linkto = variable_get (VAR_CAREERPATH_LINK_QUIZ, NULL);
+	if ($quiz_linkto != NULL)
+	{
+		$quizlink_markup = l (variable_get (VAR_CAREERPATH_LABEL_QUIZ, "Take our quiz now"), "node/" . drupal_get_path_alias ($quiz_linkto['entity_id']));
+	}
+	else
+	{
+		$quizlink_markup = variable_get (VAR_CAREERPATH_LABEL_QUIZ, "Take our quiz now");
+	}
+
+	$content_markup .= '<div class="career-path-body">' . variable_get (VAR_CAREERPATH_BODY, "Unsure which career path suits you?") . '</div>';
+	$content_markup .= '<div class="career-path-quizlink readmore">' . $quizlink_markup . '</div>';
+
+	$content_markup .= '</div></div>';
+
+	$image = variable_get (VAR_BKG_JOBSEARCH, NULL);
+	if ($image != NULL)
+	{
+		
+		$image_file = file_load ($image);
+		$image_file_url = file_create_url ($image_file->uri);
+	}
+	else
+	{
+		$images = unserialize (OPT_DEFAULT_BKG_IMAGE);
+		$image_file_url = _restfirst_get_theme_image ($images['careerpath']);
+	}
+
+	$image_block_markup = '<div class="content-mask left"></div>';
+
+	$block_markup = $image_block_markup . $content_markup;
+
+	$block = array (
+		'content' => array (
+			'#markup' => $block_markup,
+		),
+		'subject' => ($block->title) ? $block->title : t ("Career Paths"),
+	);
+
+  $block_html_id = 'block-restfirst-' . str_replace ('_', '-', $delta);
+  $block_css = '#' . $block_html_id . '{ background-image: url(' . $image_file_url . '); }';
+  drupal_add_css ($block_css, array ('group' => CSS_THEME, 'type' => "inline"));
+
+
+	return $block;
+}
+
+function _restfirst_search_block_render ($delta = "")
+{
+	$searchform_data = drupal_get_form ('restfirst_search_form');
+	$searchform = drupal_render ($searchform_data);
+
+	$image = variable_get (VAR_BKG_JOBSEARCH, NULL);
+	if ($image != NULL)
+	{
+		
+		$image_file = file_load ($image);
+		$image_file_url = file_create_url ($image_file->uri);
+	}
+	else
+	{
+		$images = unserialize (OPT_DEFAULT_BKG_IMAGE);
+		$image_file_url = _restfirst_get_theme_image ($images['search']);
+	}
+	
+	$block = array (
+		'content' => array (
+			'#markup' => $searchform,
+		),
+	);
+
+	$block_css = '.block__search' . '{ background-image: url(' . $image_file_url . '); }';
+
+	drupal_add_css ($block_css, array ('group' => CSS_THEME, 'type' => "inline"));
+
+	return $block;
+}
+
+/* Renders social media icons by domain */
+function _restfirst_domain_social_block_render ()
+{
+	$domain = domain_get_domain ();
+	$socials = unserialize (FORM_DOMAIN_SOCIAL);
+	
+// debug($socials);
+	$markup = '<ul class="links">';
+
+	foreach ($socials as $id => $item)
+	{
+		$ds = variable_get ('restfirst_ds_' . $domain['machine_name'] . '_' . $id);
+		if ($ds != NULL)
+		{
+			$markup .= '<li class="link-wrapper"><a title="' . $item['name'] . '" href="' . $ds . '" target="_blank" class="link ' . $item["class"]. '"><a></li>';
+		}
+	}
+
+	$markup .= '</ul>';
+
+	$block = array (
+		'content' => array (
+			'#markup' => $markup,
+		),
+	);
+
+	return $block;
+
+}
+
+/* Renders the country dropup selector block content */
+/* Contains inclusion of CSS and JS from the module folder */
+function _restfirst_domain_select_block_render ()
+{
+	$markup = '<div class="country-selector-wrapper">';
+	$flags = unserialize (OPT_DOMAIN_FLAG);
+	$domains = domain_domains ();
+	$selectedDomain = domain_get_domain ();
+
+	$markup .= '<ul class="country-selector">';	
+
+	foreach ($domains as $domain) {
+		// Get flag images
+
+		$flag_image = variable_get ('restfirst_cf_' . $domain['machine_name'], NULL);
+
+		if ($flag_image != 0)
+		{	
+			$image_file = file_load ($flag_image);
+			$image_file_url = file_create_url ($image_file->uri);
+		}
+		else
+		{
+			$image_file_url = _restfirst_get_theme_image ($flags[$domain['machine_name']]['flag']);
+		}
+
+		$markup .= '<li class="country" data-country-code="'. $domain["machine_name"] .'" data-url="' . $domain["path"]. '"><a href="'. $domain["path"]. '" class="country-link"><img class="country-flag" src="'. $image_file_url .'"/>'. $domain["sitename"] .'</a></li>';
+	}
+
+	$markup .= '</ul>';
+
+	$selectedFlag = _restfirst_get_theme_image ($flags[$selectedDomain["machine_name"]]["flag"]);
+
+	// Toggle button
+	$markup .= '<button data-selected="'. $selectedDomain["sitename"] . '" class="country-toggle"><img class="country-flag" src="'. $selectedFlag .'"/><span class="selected-country">Select Country</span></button>';
+	$markup .= '</div>';
+
+
+	drupal_add_css (drupal_get_path ('module', 'restfirst') . "/select_dropup.css");
+	drupal_add_js (drupal_get_path ('module', 'restfirst') . "/select_dropup.js");
+
+	$block = array (
+		'content' => array (
+			'#markup' => $markup,
+		),
+	);
+
+	return $block;
+}
+
+/* Renders the Job List block content HTML */
+function _restfirst_format_jobs_block_content ($jobs_result)
+{
+	if (is_array ($jobs_result))
+	{
+		$limit = variable_get (VAR_JOBLIST_LIMIT, 5);
+		$showall = variable_get (VAR_JOBLIST_LABEL_SHOWALL);
+		$count = 0;
+		$retstr = '<ul id="restfirst-block-listjob" class="featured-jobs-list">';
+		
+		foreach ($jobs_result as $row => $job)
+		{
+			if ($count >= $limit)
+			{
+				break;
+			}
+
+			$jobloc = _restfirst_extract_location ($job['locationName']);
+
+			$retstr .= '<li class="job">';
+			$retstr .= l ($job['name'], URL_PATH_JOB_DETAIL . "/" . $job['id'], array('attributes' => array('class' => 'job-title'))) . ' <span class="job-location">&mdash; ' . $jobloc['name'] . '</span>';
+			$retstr .= '</li>';
+
+			$count++;
+		}
+		$retstr .= '</ul>';
+
+		if ($showall == true)
+		{
+			$retstr .= '<div class="joblist-list-all">' . l (t('See all jobs'), URL_PATH_JOBS) . '</div>';
+		}
+
+		return $retstr;		
+	}
+}
+
+/*************************************************************/
+
+/*** 3.5 hook_preprocess_block Implementation ***/
+/* Used here to add CSS classes to blocks */
+/* http://atendesigngroup.com/blog/adding-css-classes-blocks-drupal */
+function restfirst_preprocess_block (&$vars)
+{
+	$block_id = $vars['block']->delta;
+  $classes = &$vars['classes_array'];
+
+  switch ($block_id)
+  {
+  	case BLOCK_COUNTRY_SELECT:
+  		$classes[] = "domain-selector select-dropup";
+  		break;
+
+  	case BLOCK_SOCIAL:
+  		$classes[] = "domain-social-media";
+  		break;
+
+  	case BLOCK_JOBLIST:
+  		$classes[] = "featured-jobs";
+  		break;
+
+  	case BLOCK_CAREERPATH:
+  		$classes[] = "career-path";
+  		break;
+
+  	case BLOCK_TESTIMONIAL:
+  		$classes[] = "testimonial";
+  		break;
+
+  	case BLOCK_NEWS:
+  		$classes[] = "news";
+  		break;
+
+  }
+}
+
+/*************************************************************/
+
+/* 4. Pages */
+/*** 4.1 Job Application page ***/
+/* 
+1. Requests for the Job Application form data from the HR Boss API 
+2. Incorporates the rendered application form into the output HTML, or
+3. Show an error message if there was a problem retrieving form data from the HR Boss API
+*/
+function restfirst_page_job_apply ()
+{
+	$args = arg ();
+	
+	$job_id = $args[1]; // job/{job_id}/apply
+	$job = _restfirst_api_get_job_by_id ($job_id);
+
+	drupal_set_title (t ($job['name']));
+
+	$appform_result = _restfirst_api_get_application_form_for ($job_id);
+
+	if ($appform_result == "")
+	{
+		$title = t('Unable to retrieve application form');
+		$content = t('Our apologies, we encountered a problem retrieving the application form for <em>@jobname</em>.</p><p>Please try again later.', array ('@jobname' => $job['name']));
+		$content .= '<p>' . l ("Back", URL_PATH_JOB_DETAIL . "/" . $job_id, array ('attributes' => array ('class' => array ("btn btn-default")))) . '</p>';
+		return array (
+			'#markup' => '<h2>' . $title . '</h2><p>' . $content . '</p>',
+		);
+	}
+
+	_restfirst_write_api_response ("form_" . $appform_result['id'] . "_" . str_replace (" ", "_", $appform_result['name']['text']) . ".json", json_encode($appform_result));
+	
+	$formdata = _restfirst_regroup_form_fields ($appform_result);
+	_restfirst_write_api_response ("formdata_" . $appform_result['id'] . "_" . str_replace (" ", "_", $formdata['name']['text']) . ".json", json_encode ($formdata));
+
+	$applyform = drupal_get_form ('restfirst_application_form', $formdata, $job_id);
+	
+	$title = '<h3>' . t ('Application form') . '</h3>';
+	$content = drupal_render ($applyform);
+
+	return array ('#markup' => $title . '<div class="applyform">' . $content . '</div>');
+}
+
+
+/*** Implements hook_form ***/
+/* 
+4.2 The main Job Application form rendering function
+------------------------------------------------
+Dynamically generate form fields and their options depending on the field types 
+from the JSON data sent by the HR Boss API.
+*/
+function restfirst_application_form ($form, &$form_state, $form_data, $job_id)
+{
+	$mapfields = unserialize (FORM_MAPFIELD);
+	// get all predefined form options
+	$predefined_field_values = _restfirst_get_api_predefined (_restfirst_get_select_predefined ($form_data));
+
+	$form = array ();
+
+	$form['#attributes'] = array ('class' => array ("firster-form-horizontal"));
+
+	$form['id'] = array (
+		'#type' => "hidden",
+		'#value' => $form_data['id'],
+	);
+	
+	$form['domain'] = array (
+		'#type' => "hidden",
+		'#value' => $form_data['domain'],
+	);
+
+	$form[FORM_JOB_ID] = array (
+		'#type' => "hidden",
+		'#value' => $job_id,
+	);
+	
+	foreach ($form_data['elements'] as $element)
+	{
+		if (count ($element['children']) == 0)
+		{
+			continue;
+		}
+
+		// fieldset
+		$fieldset = $element['mapField'];
+		$form[$fieldset] = array (
+			'#type' => "fieldset",
+			'#title' => $element['labels'][0]['text'],
+			'#collapsible' => TRUE,
+			'#collapsed' => FALSE,
+		);
+
+		// fields
+		foreach ($element['children'] as $field)
+		{
+			$type = null;
+
+			switch ($field['type'])
+			{
+				case 'TEXTBOX':
+				case 'EMAIL':
+				case 'NUMBER':
+				case 'QUESTION':
+					$type = 'textfield';
+					break;
+
+				case 'TEXTAREA':
+					$type = 'textarea';
+					break;
+
+				case 'DROPDOWN_LIST':
+					$type = 'select';
+					break;
+
+				case 'CHECKBOX':
+					$type = 'checkbox';
+					break;
+
+				case 'RADIOBUTTON':
+					$type = 'radios';
+					break;
+
+				case 'UPLOAD_DOCUMENT':
+					$type = 'managed_file';
+					break;
+
+				case 'DATE':
+					if (module_exists ('calendar'))
+					{	
+						$type = 'date_popup';
+					}
+					else
+					{
+						$type ='date';
+					}
+					break;
+			}
+
+			$fieldname = $mapfield= $field['mapField'];
+			$field_container = $fieldname . '_cont';
+
+			$form[$fieldset][$field_container][$fieldname] = array (
+				'#title' => $field['labels'][0]['text'],
+				'#required' => $field['requiredIndicator'],
+			);
+
+			if ($field['type'] == "NUMBER")
+			{
+				$form[$fieldset][$field_container][$fieldname]['#element_validate'] = array ("_restfirst_number_validate");
+			}
+
+			if ($field['type'] == "EMAIL")
+			{
+				$form[$fieldset][$field_container][$fieldname]['#element_validate'] = array ("_restfirst_email_validate");
+			}
+
+			if ($type == 'textarea' || $type == 'managed_file' || $type == 'textfield')
+			{
+				$form[$fieldset][$field_container][$fieldname]['#type'] = $type;
+			}
+
+			if ($type == 'select')
+			{
+				$form[$fieldset][$field_container][$fieldname]['#type'] = $type;
+
+				if (count ($field['children']) == 0)
+				{
+					$mapfieldname = (isset ($mapfields[$field['mapField']])) ? $mapfields[$field['mapField']] : $field['mapField'];
+					$form[$fieldset][$field_container][$fieldname]['#options'] = _restfirst_form_options_api ($predefined_field_values, $mapfieldname);
+				}
+				else
+				{
+					// get select options from JSON data
+					$form[$fieldset][$field_container][$fieldname]['#options'] = _restfirst_form_options_json ($field['children']);
+				}
+			}
+
+			// date field
+			if ($type == 'date')
+			{
+				$form[$fieldset][$field_container][$fieldname]['#type'] = $type;
+				
+				$form[$fieldset][$field_container][$fieldname]['#attributes'] = array ('class' => array ("select-date"));
+			}
+
+			// date popup field
+			if ($type == 'date_popup')
+			{
+				$form[$fieldset][$field_container][$fieldname]['#type'] = $type;
+
+				$startdate = (date ("Y") - 18) . "-01-01 00:00:00";
+
+				$form[$fieldset][$field_container][$fieldname]['#attributes'] = array ('class' => array ("select-date"));
+				$form[$fieldset][$field_container][$fieldname]['#date_format'] = FORMAT_DATE_HUMAN_DAY;
+				$form[$fieldset][$field_container][$fieldname]['#date_year_range'] = "-90:0";
+				$form[$fieldset][$field_container][$fieldname]['#default_value'] = $startdate;
+			}
+
+			if ($type == 'checkbox')
+			{
+				$form[$fieldset][$field_container][$fieldname . "_label"] = array (
+					'#markup' => '<p class="checkbox-groupname">' . $field['labels'][0]['text'] . '</p>',
+				);
+
+				$form[$fieldset][$field_container][$fieldname . "_container"] = array (
+					'#type' => 'container',
+					'#attributes' => array (
+						'class' => array (
+							"checkbox-groupset",
+						),
+					),
+				);
+
+				// create individual checkbox items instead of a group of checkboxes
+				foreach ($field['children'] as $index => $checkbox)
+				{
+					$form[$fieldset][$field_container][$fieldname . "_container"][$checkbox['name']] = array (
+						'#type' => $type,
+						'#title' => $checkbox['labels'][0]['text'],
+						'#return_value' => $checkbox['value'],
+					);
+				}
+
+			}
+
+			if ($type == 'radios')
+			{
+				$form[$fieldset][$field_container][$fieldname]['#type'] = $type;
+				$form[$fieldset][$field_container][$fieldname]['#attributes'] = array (
+					'class' => array (
+						"checkbox-groupset",
+					),
+				);
+				$form[$fieldset][$field_container][$fieldname]['#options'] = _restfirst_form_options_json ($field['children'], false);
+			}
+
+		}
+		
+	}
+
+	$form['submit'] = array (
+		'#type' => 'submit', 
+		'#value' => t('Apply'),
+	);
+
+	return $form;
+}
+
+/* Reorganise form fields data to be rendered into different <fieldset>s */
+/* 
+In this case, Education and Language are supposed to be submitted in separate JSON objects 
+but are received together with the main form fields 
+when the Application Form data is requested from the HR Boss API. [facepalm]
+*/
+function _restfirst_regroup_form_fields ($appform_data)
+{
+	$undefined_fieldsets = unserialize (FORM_UNDEFINED_FIELD_SET);
+	$todo_fieldsets = array ();
+	$existing_fieldsets = array ();
+	$combined_fieldsets = array ();
+	
+	$appform = $appform_data;
+
+	foreach ($appform['elements'] as $fieldkey => $fieldset)
+	{
+		if (count ($fieldset['children']) > 0)
+		{
+			foreach ($fieldset['children'] as $index => $field)
+			{
+				foreach ($undefined_fieldsets as $fieldsetname => $undefined_fieldset)
+				{
+					if (in_array ($field['mapField'], $undefined_fieldset['fields']))
+					{
+						if (!isset ($todo_fieldsets[$fieldsetname]))
+						{
+							$todo_fieldsets[$fieldsetname] = array ();
+							$todo_fieldsets[$fieldsetname]['mapField'] = $fieldsetname;
+							$todo_fieldsets[$fieldsetname]['labels'][] = array (
+								'text' => $undefined_fieldset['name'],
+								'language' => "EN",
+							);
+							$todo_fieldsets[$fieldsetname]['children'] = array ();
+							$todo_fieldsets[$fieldsetname]['positionSequenceGroup'] = $fieldset['positionSequence'];
+						}
+
+						$todo_fieldsets[$fieldsetname]['children'][] = $field;
+
+						unset ($appform['elements'][$fieldkey]['children'][$index]);
+					}
+				}
+			}
+
+			$existing_fieldsets[$fieldset['positionSequence']] = $appform['elements'][$fieldkey];
+		}
+	}
+
+	if (count ($todo_fieldsets) > 0)
+	{
+		foreach ($existing_fieldsets as $key => $existing_fieldset)
+		{
+			$combined_fieldsets[] = $existing_fieldset;
+			foreach ($todo_fieldsets as $todo_fieldsetname => $todo_fieldset)
+			{
+				if ($todo_fieldset['positionSequenceGroup'] == $key)
+				{
+					$combined_fieldsets[] = $todo_fieldset;
+				}
+			}
+		}
+
+		if (count ($combined_fieldsets) > 0)
+		{
+			$appform['elements'] = $combined_fieldsets;
+		}
+
+	}
+
+	return $appform;
+}
+
+/* Generate <select> <options> from HR Boss REST API when not included with the initial JSON response */
+function _restfirst_form_options_api ($response, $type = NULL, $addnull = TRUE)
+{
+	$optarr = array ();
+	
+	if ($addnull == TRUE)
+	{
+		$optarr[''] = t ("- Select -");
+	}
+
+	if ($type == NULL)
+	{
+		foreach ($response[0]['result'] as $option)
+		{
+			$optarr[$option['value']] = $option['name'];
+		}		
+	}
+	else
+	{
+		foreach ($response as $row)
+		{
+			if ($row['type'] == $type)
+			{
+				foreach ($row['result'] as $option)
+				{
+					$optarr[$option['value']] = $option['name'];
+				}
+			}
+		}
+	}
+
+	return $optarr;
+}
+
+/* Generate <select> <options> from the initial JSON response from the HR Boss REST API */
+function _restfirst_form_options_json ($children, $addnull = TRUE)
+{
+	$optarr = array ();
+
+	if ($addnull == TRUE)
+	{
+		$optarr[''] = t ("- Select -");
+	}
+
+	foreach ($children as $index => $item)
+	{
+		$optarr[$item['value']] = $item['labels'][0]['text'];
+	}
+
+	return $optarr;
+}
+
+/* Rename select field name(s) to match submission fieldname */
+/* in this case, 'country' has to be mapped to 'personalCountry' */
+function _restfirst_get_select_predefined ($form_data, $return_as_string = TRUE)
+{
+	$mapfield = unserialize (FORM_MAPFIELD);
+	$select_fieldmap = array ();
+	foreach ($form_data['elements'] as $element)
+	{
+		foreach ($element['children'] as $field)
+		{
+			if ($field['type'] == 'DROPDOWN_LIST')
+			{
+				if (count ($field['children']) == 0)
+				{
+					$select_fieldmap[] = (isset ($mapfield[$field['mapField']])) ? $mapfield[$field['mapField']] : $field['mapField'];
+				}
+			}
+		}
+	}
+
+	if ($return_as_string == TRUE)
+	{
+		return implode (",", $select_fieldmap);
+	}
+	else
+	{
+		return $select_fieldmap;
+	}
+}
+
+/* Validate form fields data on submit */
+function _restfirst_number_validate ($element, &$form_state, $form)
+{
+	if ($element['#required'] == TRUE && !is_numeric ($element['#value'])) 
+	{
+		form_error ($element, t("@field only accepts numeric values.", array ('@field' => $element['#title'])));
+	}
+}
+
+function _restfirst_email_validate ($element, &$form_state, $form)
+{
+	if ($element['#required'] == TRUE && !valid_email_address ($element['#value'])) 
+	{
+		form_error ($element, t("@field appears to have an invalid email address.", array ('@field' => $element['#title'])));
+	}
+}
+
+
+/*** Implements hook_form_submit ***/
+/* 
+	Handles the Job Application form submission after passing validation: 
+	1. Upload files (CV, and supporting documents) to HR Boss API
+	2. Receive response from HR Boss API (file ID(s))
+	3. Attach the file ID(s) to the final submission array
+	4. POST the final submission array as JSON to HR Boss API
+	5. Receive response from HR Boss API
+	6. Redirect user to completion URL
+*/
+function restfirst_application_form_submit ($form, &$form_state)
+{
+	global $user;
+	
+	$service = wsclient_service_load ('fitness_firsters_hiring_boss');
+	
+	$jobId = $form_state['values'][FORM_JOB_ID];
+
+	$file_post_url = _restfirst_get_full_url ($service->url, URL_REST_UPLOADDOCUMENT);
+	
+	$file_post = array ();
+
+	$filefields = _restfirst_mdarray_search ($form, '#type', array ("managed_file", "file"));
+
+	foreach ($filefields as $index => $filefield)
+	{
+		$fieldname = $filefield['#name'];
+		
+		// proceed only if the file field is populated
+		if (isset ($form_state['values'][$fieldname]) && $form_state['values'][$fieldname] != 0)
+		{
+			$uploadedfile = file_load ($form_state['values'][$fieldname]);
+			$filemime = $uploadedfile->filemime;
+			$filename = $uploadedfile->filename;
+			$fieldrequired = $filefield['#required'];
+			$absolute_file_path = drupal_realpath ($uploadedfile->uri);
+			$curlfile = getCurlValue ($absolute_file_path, $filemime, $filename);
+
+			$doctype = ($fieldrequired == true) ? "resume" : "cover_letter";
+
+			$file_post_data = array (
+				'documentType' => $doctype,
+				'resume' => $curlfile,
+				'fileName' => $filename,
+			);
+
+			// POST the file and retrieve the file ID
+			$file_post_result = restfirst_curl_post ($file_post_data, $file_post_url);
+			if (isset ($file_post_result['id']))
+			{
+				$file_post[$doctype] = $file_post_result['id'];
+			}
+
+		}
+
+		// if no file attached, it will still be set to 0
+		unset ($form_state['values'][$fieldname]);
+	}
+
+	// change date format to match HR Boss'
+	$datefields = _restfirst_mdarray_search ($form, '#type', array ("date", "date_popup"));
+	foreach ($datefields as $index => $datefield)
+	{
+		$fieldname = $datefield['#name'];
+		if (isset ($form_state['values'][$fieldname]))
+		{
+			$form_state['values'][$fieldname] = date (FORMAT_DATE_HRBOSS, strtotime ($form_state['values'][$fieldname]));
+		}
+	}
+
+	// exclude non-relevant and empty fields,
+	// reorganise fieldsets
+	$form_values = _restfirst_unset_nonfields ($form_state['values']);
+	$form_values = _restfirst_separate_submission_fieldset ($form_values);
+
+	// build submit JSON structure
+	$candidateJson = array ();
+	$candidateJson['jobId'] = $jobId;
+	foreach ($form_values as $fieldset => $fields)
+	{
+		$candidateJson[$fieldset] = $fields;
+	}
+	$candidateJson['candidateDocument'] = _restfirst_build_candidatedocument ($file_post);
+
+	// candidate post URL
+	$cand_post_url = _restfirst_get_full_url ($service->url, URL_REST_SUBMITCANDIDATE);
+
+	// do the POST, and decode the JSON response into array
+	$str_candidateJson = json_encode ($candidateJson);
+	_restfirst_write_api_response (date ("YmdHis") . "_candidate.json", $str_candidateJson);
+
+	$submit_result = restfirst_curl_post (array ('candidateJson' => $str_candidateJson), $cand_post_url);
+	_restfirst_write_api_response (date ("YmdHis") . "_submit.json", json_encode ($submit_result));
+
+	switch ($submit_result['success'])
+	{
+		case "true":
+			$goto_url = str_replace ('%', $jobId, URL_PATH_JOB_APPLY_COMPLETE) . '/success';
+			break;
+
+		case "false":
+		default:
+			$goto_url = str_replace ('%', $jobId, URL_PATH_JOB_APPLY_COMPLETE) . '/failure';
+			watchdog ('restfirst', $submit_result['error']['errorCode'] . " - " . $submit_result['error']['errorMessage'], array (), WATCHDOG_ERROR);
+			break;
+	}
+
+	drupal_goto ($goto_url);
+
+}
+
+/* Exclude unnecessary fields from submission to HR Boss API */
+function _restfirst_unset_nonfields ($form_values, $unsetempty = true)
+{
+	$nonfields = unserialize (FORM_EXCLUDE_FIELDS);
+	foreach ($form_values as $fieldname => $value)
+	{
+		if (in_array ($fieldname, $nonfields))
+		{
+			unset ($form_values[$fieldname]);
+		}
+
+		if ($unsetempty && $value == "")
+		{
+			unset ($form_values[$fieldname]);
+		}
+	}
+
+	return $form_values;
+}
+
+/* Build candidate document array for submission to HR Boss API */
+function _restfirst_build_candidatedocument ($file_values)
+{
+	$candidateDocument = array ();
+
+	foreach ($file_values as $key => $value)
+	{
+		$candidateDocument[] = array (
+			'documentId' => $value,
+			'isPrimary' => ($key == 'resume') ? true : false,
+		);
+	}
+
+	return $candidateDocument;	
+}
+
+/* Prepare final array for Job Application submission to HR Boss API */
+function _restfirst_separate_submission_fieldset ($form_values)
+{
+	$undefined_fieldsets = unserialize (FORM_UNDEFINED_FIELD_SET);
+	$set_values = array ();
+
+	foreach ($form_values as $key => $value)
+	{
+		foreach ($undefined_fieldsets as $fieldsetname => $fieldset)
+		{
+			if (in_array ($key, $fieldset['fields']))
+			{
+				$set_values[$fieldsetname][$key] = $value;
+				unset ($form_values[$key]);
+			}
+		}
+	}
+
+	$set_values['candidate'] = $form_values;
+
+	return $set_values;
+}
+
+
+/*** Renders page content for completion of Job Application submission ***/
+function restfirst_page_job_apply_complete ()
+{
+	$args = arg ();
+	
+	$job_id = $args[1]; // job/{job_id}/complete/{status}
+	$apply_status = $args[3]; // job/{job_id}/complete/{status}
+	$job = _restfirst_api_get_job_by_id ($job_id);
+
+	drupal_set_title ($job['name']);
+	switch ($apply_status)
+	{
+		case 'success':
+			$subtitle = '<h2>' . t (TITLE_JOB_APPLY_COMPLETE) . '</h2>';
+			$content = '<p>' . t ('Thank you. Your application for <b>@jobname</b> was sent.', array ('@jobname' => $job['name'])) . '</p>';
+			break;
+
+		case 'failure':
+			$subtitle = '<h2>' . t (TITLE_JOB_APPLY_FAILURE) . '</h2>';
+			$content = '<p>' . t ('Our apologies, there was a problem submitting your application. Please try again later.') . '</p>';
+			break;
+
+		default:
+			break;
+	}
+
+	$content .= '<p>' . l ("Back", URL_PATH_JOB_DETAIL . "/" . $job_id, array ('attributes' => array ('class' => array ("btn btn-default")))) . '</p>';
+	
+	return array (
+		'#markup' => $subtitle . $content,
+	);
+}
+
+
+/*** Renders the Job Openings / List page ***/
+/*
+1. Get job list data from the HR Boss API
+2. Parse and format the JSON data
+3. Returns page HTML
+*/
+function restfirst_page_jobs ()
+{
+	// set page title
+	drupal_set_title (t (TITLE_JOBS));
+
+	// get job list from API and prime for display
+	$jobs_result = _restfirst_filter_jobs_by_domain (_restfirst_get_api_jobs ());
+
+  if (count ($jobs_result) > 0)
+  {
+  	$content_searchresult = _restfirst_format_jobs_api ($jobs_result);
+	}
+	else
+	{
+		$content_searchresult = '<h4>There are no listed jobs for now.</h4>';
+	}
+
+	// compile output
+	$output = array (
+		'restfirst_searchjob' => array (
+			'#markup' => $content_searchresult,
+		),
+	);
+
+  return $output;
+}
+
+/*** Renders the Job Detail page ***/
+/* 
+Sends job ID to the HR Boss API to retrieve the job JSON, 
+and then parse it into HTML for display
+*/
+function restfirst_page_job_detail ()
+{
+	$args = arg ();
+	$job_id = $args[1]; // job/{job_id}
+
+	$job = _restfirst_api_get_job_by_id ($job_id);
+	$loc_fullname = _restfirst_get_domain_fullname ();
+
+	$jobloc = _restfirst_extract_location ($job['locationName']);
+	$jobvert = _restfirst_extract_location ($job['verticalName']);
+
+	drupal_set_title (t ($job['name']));
+	$content = '';
+	$content .= '<h4 class="job-type">' . $job['jobTypeName'] . ' | ' . $job['employmentTypeName'] . '</h4>';
+	$content .= '<h5 class="job-location">' . $jobvert['name'] . ' &mdash; ' . $jobloc['name'] . ', ' . $loc_fullname[strtolower ($jobloc['code'])] . '</h5>';
+	$content .= '<hr />';
+	$content .= '<p class="job-description">' . $job['publicDescription'] . '</p>';
+	$content .= '<p>' . l (t('Apply for this job'), str_replace ("%", $job['id'], URL_PATH_JOB_APPLY), array ('attributes' => array ('class' => 'btn btn-default'))) . '</p>';
+
+	return array ('#markup' => $content);
+}
+
+/* Formats the list of jobs from the HR Boss API into HTML */
+/* Used by Job Openings / List and also the Job Search Result pages */
+function _restfirst_format_jobs_api ($jobs_result)
+{
+	if (is_array ($jobs_result))
+	{
+		$loc_fullname = _restfirst_get_domain_fullname ();
+
+		$retstr = '<ol class="list-job">';
+		foreach ($jobs_result as $row => $job)
+		{
+			$jobloc = _restfirst_extract_location ($job['locationName']);
+
+			$retstr .= '<li>';
+			$retstr .= '<strong>' . l ($job['name'], URL_PATH_JOB_DETAIL . "/" . $job['id']) . '</strong><br />';
+			$retstr .= '<em>' . $jobloc['name'] . '</em> &mdash; ' . $loc_fullname[strtolower ($jobloc['code'])] . '<br />';
+			$retstr .= '<small>' . _restfirst_format_date ($job['headCountOpenDate'], FORMAT_DATE_HUMAN_DAY) . '</small><br />';
+			// $retstr .= '<p>' . $job['fullDescription'] . '</p>';
+			// $retstr .= l (t('Apply for this job'), str_replace ("%", $job['id'], URL_PATH_JOB_APPLY), array ('attributes' => array ('class' => 'btn btn-default btn-xs')));
+			$retstr .= '</li>';
+		}
+		$retstr .= '</ol>';
+
+		return $retstr;
+	}
+	else
+	{
+		return '<h3>Oops &mdash; our bad</h3><p>We encountered a problem fetching the list of available jobs.</p><p>Please try again later.</p>';
+	}
+}
+
+
+/*** Implements hook_form ***/
+/* Builds the Job Search form */
+function restfirst_search_form ($form, &$form_state)
+{
+	// get all page arguments
+	$args = arg();
+
+	$searchindex = array_search ('search', $args);	
+	$searchvals = [];
+	$searchvals['keyword'] = ($searchindex != NULL && isset ($args[$searchindex + 1])) ? $args[$searchindex + 1] : '';
+	$searchvals['vertical'] = ($searchindex != NULL && isset ($args[$searchindex + 2])) ? $args[$searchindex + 2] : '';
+	$searchvals['location'] = ($searchindex != NULL && isset ($args[$searchindex + 3])) ? $args[$searchindex + 3] : '';
+
+	$form['#attributes'] = array ('class' => array ("form job-search-form"));
+
+	$form['searchfield'] = array (
+		'#type' => "container",
+		'#attributes' => array ('class' => array ("restfirst-searchform")),
+	);
+
+	$form['searchfield']['textjobsearch'] = array (
+		'#type' => "textfield",
+		'#default_value' => ($searchvals !== NULL) ? $searchvals['keyword'] : '',
+		'#attributes' => array ('class' => array ("form-control", "search-keyword"), 'placeholder' => array (t('Search by Job Title'))),
+	);
+
+	// we interrupt this program to bring you the verticals and locations predefined values
+	$api_vert_loc = _restfirst_get_api_predefined ("locations,verticals");
+
+	$form['searchopt'] = array (
+		'#type' => "container",
+		'#attributes' => array ('class' => array ("searchopt")),
+	);
+
+	$form['searchopt']['vertical'] = array (
+		'#type' => "select",
+		'#options' => _restfirst_get_jobsearch_options ($api_vert_loc, 'verticals'), // _restfirst_get_vertical_options ($api_vert_loc),
+		'#default_value' => ($searchvals !== NULL) ? $searchvals['vertical'] : '',
+		'#attributes' => array ('class' => array ("search-department")),
+	);
+
+	$form['searchopt']['location'] = array (
+		'#type' => "select",
+		'#options' => _restfirst_get_jobsearch_options ($api_vert_loc, 'locations'), //_restfirst_get_location_options ($api_vert_loc),
+		'#default_value' => ($searchvals !== NULL) ? $searchvals['location'] : '',
+		'#attributes' => array ('class' => array ("search-location")),
+	);
+
+	$form['searchopt']['buttonsubmit'] = array (
+		'#prefix' => "<button type='submit' class='search-submit'>",
+		'#suffix' => "</button>",
+		'#markup' => t("Go"),
+	);
+
+	return $form;
+}
+
+/* Create <optgroup> in dropdown list */
+function _restfirst_group_array ($rows)
+{
+	$outarr = array ();
+	$loc_fullname = _restfirst_get_domain_fullname ();
+	$domain_rows = _restfirst_filter_options_by_domain ($rows);
+
+	foreach ($domain_rows as $row)
+	{
+		$item_extract = _restfirst_extract_location ($row['name']);
+		$group_name = isset ($loc_fullname[strtolower ($item_extract['code'])]) ? $loc_fullname[strtolower ($item_extract['code'])] : 'Others';
+
+		if (!isset ($outarr[$group_name]))
+		{
+			$outarr[$group_name] = Array ();
+		}
+
+		$outarr[$group_name][$row['value']] = ($item_extract['name'] != "") ? $item_extract['name'] : $row['name'];
+	}
+
+	return $outarr;
+}
+
+/* Generate search form <select> options */
+function _restfirst_get_jobsearch_options ($result, $type, $prefix_selector = TRUE)
+{
+	if (!is_array ($result))
+	{
+		return [];
+	}
+
+	$options = array ();
+
+	$typename = array (
+		'verticals' => t("Department"),
+		'locations' => t("Location"),
+	);
+	
+	if ($prefix_selector == TRUE)
+	{
+		$options[''] = t($typename[$type]);
+	}
+
+	foreach ($result as $row)
+	{
+		if ($row['type'] == $type)
+		{
+			$options = array_merge ($options, _restfirst_group_array ($row['result']));
+		}
+	}
+
+	return $options;	
+}
+
+
+/*** Implements hook_form_submit ***/
+/* Handles Job Search form submission */
+function restfirst_search_form_submit ($form, &$form_state)
+{
+	$searchterm = $form_state['values']['textjobsearch'];
+	$searchloc = $form_state['values']['location'];
+	$searchvert = $form_state['values']['vertical'];
+
+	$params['query'] = drupal_get_query_parameters ();
+
+	if ($searchterm != "" || $searchloc != "" || $searchvert != "")
+	{
+		drupal_goto (URL_PATH_JOBS_SEARCHRESULT . "/" . $searchterm . "/" . $searchvert . "/" . $searchloc, $params);
+	}
+	else
+	{
+		drupal_goto (URL_PATH_JOBS);
+	}
+}
+
+
+/*** Renders the Job Search Result page ***/
+/*
+1. Send search keywords to the HR Boss API.
+2. Parse and format JSON response from HR Boss API. 
+*/
+function restfirst_page_jobs_searchresult ($searchkey = NULL, $searchvert = NULL, $searchloc = NULL)
+{
+	// no search parameters provided? go back to the job display list
+	if ($searchkey == NULL && $searchvert == NULL && $searchloc == NULL)
+	{
+		drupal_goto (URL_PATH_JOBS);
+	}
+
+	// set page title
+	drupal_set_title (t (TITLE_JOBS_RESULT));
+
+	// get job search result from API
+	$jobs_result = _restfirst_filter_jobs_by_domain (_restfirst_get_api_jobs ($searchkey, $searchvert, $searchloc));
+
+	if (count ($jobs_result) > 0)
+  {
+  	$content_searchresult = _restfirst_format_jobs_api ($jobs_result);
+	}
+	else
+	{
+		$content_searchresult = '<h4>' . t ('Your search for <b>@searchkey</b> yields no results.', array ('@searchkey' => $searchkey)) . '</h4>';
+	}
+
+	// compile output
+	$output = array (
+		'restfirst_searchjob' => array (
+			'#markup' => $content_searchresult,
+			'#prefix' => '<div class="restfirst search result">',
+			'#postfix' => '</div>',
+		),
+	);
+
+  return $output;
+}
+
+/*************************************************************/
+
+/*** 5. Web Service Client module interactions ***/
+
+/* Get jobs with optional keywords, vertical and location */
+function _restfirst_get_api_jobs ($searchkey = NULL, $searchvert = NULL, $searchloc = NULL)
+{
+	$service = wsclient_service_load ('fitness_firsters_hiring_boss');
+  $result = $service->searchjobs ($searchkey, $searchvert, $searchloc);
+  _restfirst_write_api_response (date ("YmdHis") . "_jobs.json", json_encode ($result));
+ 	return $result;	
+}
+
+/* Get job detail by Job ID */
+function _restfirst_api_get_job_by_id ($job_id)
+{
+	$service = wsclient_service_load ('fitness_firsters_hiring_boss');
+  $result = $service->retrieve_job_by_id ($job_id);
+ 	return $result;
+}
+
+/* Get job application form data by Job ID */
+function _restfirst_api_get_application_form_for ($job_id)
+{
+	$add_header = array (
+		'SessionId' => array (INDIGO_SESSION_ID),
+		'Accept' => array ("*/*"),
+	);
+	
+	$service = wsclient_service_load ('hiring_boss_application_form');
+	$service->settings['http_headers'] = $add_header;
+	$result = $service->get_form_for ($job_id);
+	
+	return $result;
+}
+
+/* Get the predefined values for a field type from the HR Boss API */
+function _restfirst_get_api_predefined ($typeval)
+{
+	$service = wsclient_service_load ('fitness_firsters_hiring_boss');
+	$result = $service->get_value ($typeval);
+	return $result;
+}
+
+/*************************************************************/
+
+/*** 6. Permissions: hook_permission ***/
+function restfirst_permission ()
+{
+	$permarray = array (
+		'manage other domain joblist' => array (
+			'title' => t ("Manage jobs list on unassigned domains"),
+			'description' => t ("Allows the user to manage jobs on domains / countries they are not assigned to."),
+		),
+	);
+
+	return $permarray;
+}
+
+
+/*************************************************************/
+
+/*** 7. Forms: hook_form_alter ***/
+function restfirst_form_alter (&$form, &$form_state, $form_id)
+{
+	if (!isset ($form['delta']))
+	{
+		return;
+	}
+
+	$delta = $form['delta']['#value'];
+	if (in_array ($delta, array (BLOCK_JOBLIST, BLOCK_CAREERPATH, BLOCK_TESTIMONIAL, BLOCK_NEWS)))
+	{
+		if (!user_access ('view hidden fields'))
+		{
+			$form['regions']['#access'] = FALSE;
+			$form['visibility_title']['#access'] = FALSE;
+			$form['visibility']['#access'] = FALSE;
+		}
+	}
+}
+
+
+/*************************************************************/
+
+/*** 8. MISCELLANEOUS HELPER FUNCTIONS ***/
+
+/* Extract country/region name from sitename */
+function _restfirst_extract_region_name ($longname)
+{
+	$matches = [];
+	preg_match (REGEX_SITENAME_NAME, $longname, $matches);
+	if (isset ($matches[1]))
+	{
+		return $matches[1];
+	}
+	else
+	{
+		return $longname;
+	}
+}
+
+function _restfirst_get_domain_fullname ()
+{
+	$loc_fullname = array ();
+	$alldom = domain_domains ();
+	foreach ($alldom as $domain)
+	{
+		$loc_fullname[$domain['machine_name']] = _restfirst_extract_region_name ($domain['sitename']);
+	}
+
+	return $loc_fullname;
+}
+
+/* Get specific Views block display content */
+function _restfirst_views_block_content_render ($view_id, $display_id, $limit = NULL)
+{
+	$view = views_get_view ($view_id);
+	$view->set_display ($display_id);
+	$view->set_items_per_page ($limit);
+	$view->pre_execute ();
+	$view->execute ();
+
+	return $view->preview ($display_id);
+}
+
+/* Save file */
+function _restfirst_write_api_response ($filename, $content)
+{
+	if (LOG_API_RESPONSE)
+	{
+  	$file = file_unmanaged_save_data (json_encode ($content), "temporary://" . $filename, FILE_EXISTS_REPLACE);
+  }
+}
+
+/* Upload file via cURL */
+/* Drupal Web Service module does not support POSTing of files */
+/* http://www.58bits.com/blog/2014/06/14/how-upload-file-using-php-curl */
+function getCurlValue ($filename, $contentType, $postname)
+{
+  if (function_exists('curl_file_create')) 
+  {
+    return curl_file_create ($filename, $contentType, $postname);
+  }
+
+  $value = "@{$this->filename};filename=" . $postname;
+  if ($contentType) 
+  {
+    $value .= ';type=' . $contentType;
+  }
+
+  return $value;
+}
+
+/* Post form data via cURL */
+function restfirst_curl_post ($post, $target_url)
+{
+	watchdog ("restfirst", "POSTing to " . $target_url);
+	$ch = curl_init ();
+	
+	curl_setopt ($ch, CURLOPT_URL, $target_url);
+	curl_setopt ($ch, CURLOPT_POST, 1);
+	curl_setopt ($ch, CURLOPT_POSTFIELDS, $post);
+  curl_setopt ($ch, CURLOPT_RETURNTRANSFER, 1);
+	$result = curl_exec ($ch);
+
+	if ($result === false)
+	{
+		$result_array = array (
+			'success' => "false",
+			'error' => array (
+				'errorCode' => curl_errno ($ch),
+				'errorMessage' => curl_error ($ch),
+			),
+		);
+	}
+	else
+	{
+		$result_array = json_decode ($result, true);
+	}
+
+	curl_close ($ch);
+	
+	return $result_array;
+}
+
+/* Separate domain code and job name */
+function _restfirst_extract_location ($joblocation)
+{
+	$pattern = "/([\w\s]+\w+)\s*\-\s*(.+)/";
+	preg_match ($pattern, $joblocation, $matches);
+
+	$returnmatch = Array ();
+	$returnmatch['code'] = (isset ($matches[1])) ? $matches[1] : "";
+	$returnmatch['name'] = (isset ($matches[2])) ? $matches[2] : "";
+
+	return $returnmatch;
+}
+
+/* Get ?loc= value from URL - for development purpose only */
+function _restfirst_get_arg_loc ()
+{
+	return (isset ($_GET['loc'])) ? $_GET['loc'] : NULL;
+}
+
+/* Get current domain code, currently using the machine_name */
+function _restfirst_get_domain_code ($location_id)
+{
+	if ($location_id == NULL)
+	{
+		$current_domain_arr = domain_get_domain ();
+		$current_domain_code = strtoupper ($current_domain_arr['machine_name']);
+	}
+	else
+	{
+		$current_domain_code = $location_id;
+	}
+
+	return $current_domain_code;
+}
+
+/* Filter JSON select options results by location code */
+function _restfirst_filter_options_by_domain ($result)
+{
+	$location_id = _restfirst_get_arg_loc ();
+
+	if ($location_id == ARG_LOC_ALL)
+	{
+		return $result;
+	}
+	else
+	{
+		$current_domain_code = _restfirst_get_domain_code ($location_id);
+
+		$filtered_result = Array ();
+
+		// domain filter
+		foreach ($result as $option)
+		{
+			$location_array = _restfirst_extract_location ($option['name']);
+			if ($location_array['code'] == $current_domain_code)
+			{
+				$filtered_result[] = $option;
+			}
+		}
+
+		return $filtered_result;
+	}
+}
+
+/* Filter JSON job list results by location code */
+function _restfirst_filter_jobs_by_domain ($jobs_result, $domain_code = NULL)
+{
+	$location_id = ($domain_code == NULL) ? _restfirst_get_arg_loc () : $domain_code;
+
+	if ($location_id == ARG_LOC_ALL)
+	{
+		return $jobs_result;
+	}
+	else
+	{
+		$current_domain_code = _restfirst_get_domain_code ($location_id);
+
+		$filtered_result = [];
+
+		// domain filter
+		foreach ($jobs_result as $job)
+		{
+			$location_array = _restfirst_extract_location ($job['locationName']);
+			if ($location_array['code'] == $current_domain_code)
+			{
+				$filtered_result[] = $job;
+			}
+		}
+
+		return $filtered_result;
+	}
+}
+
+/* Change date string from one format to another */
+function _restfirst_format_date ($indate, $format_to = FORMAT_DATE_DB)
+{
+	$outdate = strtotime ($indate);
+	return date ($format_to, $outdate);
+}
+
+/* get http or https */
+function _restfirst_get_scheme ()
+{
+	return (@$_SERVER["HTTPS"] == "on") ? "https://" : "http://";
+}
+
+/* get the URL to the image file in the current theme folder */
+function _restfirst_get_theme_image ($filename = NULL)
+{
+	if ($filename == NULL)
+	{
+		return;
+	}
+
+	return base_path() . path_to_theme() . "/images/" . $filename;
+}
+
+/* search for key value in multidimensional array */
+/* http://stackoverflow.com/questions/1019076/how-to-search-by-key-value-in-a-multidimensional-array-in-php */
+function _restfirst_mdarray_search ($array, $key, $value)
+{
+  $results = array ();
+
+  if (is_array ($array)) 
+  {
+    if (isset ($array[$key]))
+    {	
+	    if (!is_array ($value) && $array[$key] == $value || is_array ($value) && in_array ($array[$key], $value))
+	    {
+	      $results[] = $array;
+	    }
+  	}
+
+    foreach ($array as $subarray) 
+    {
+      $results = array_merge ($results, _restfirst_mdarray_search ($subarray, $key, $value));
+    }
+	}
+
+  return $results;
+}
+
+function _restfirst_get_full_url ($base, $path)
+{
+	// merge the base and path URLs
+	return (substr ($base, -1) == "/") ? $base . $path : $base . "/" . $path;
+}
+
+// remove date label without time
+function restfirst_date_popup_process_alter (&$element, &$form_state, $context)
+{
+	if ($element['#type'] == 'date_popup')
+	{
+		if (empty ($element['time']))
+		{
+			unset ($element['date']['#title']);
+		}
+	}
+}
+
+/*** hook_variable_realm_info implementation ***/
+function restfirst_variable_realm_info () 
+{
+  $realm['restfirst'] = array (
+    'title' => t ("Fitness First"),
+    'weight' => 10,
+    'store class' => "VariableStoreRealmStore",
+    'keys' => array (
+      VAR_CAREERPATH_LIST => t ("Career Paths"),
+      VAR_CAREERPATH_BODY => t ("Block content"),
+      VAR_CAREERPATH_LABEL_QUIZ => t ("Quiz link label"),
+    ),
+  );
+  return $realm;
+}
+
+/*** hook_variable_group_info implementation ***/
+function restfirst_variable_group_info () 
+{
+  $groups['restfirst'] = array (
+    'title' => t("Fitness First"),
+    'description' => t("REST First module variables"),
+    'access' => "translate content",
+  );
+
+  return $groups;
+}
+
+/*** hook_variable_info implementation ***/
+function restfirst_variable_info ($options)
+{
+  $pathcats = "Club Management" . PHP_EOL . "Member Services" . PHP_EOL . "Group Fitness" . PHP_EOL . "Personal Training" . PHP_EOL . "Support Office";
+  $var[VAR_CAREERPATH_LIST] = array (
+    'title' => "Career Paths",
+    'description' => "Career Paths: Available career paths",
+    'default' => variable_get (VAR_CAREERPATH_LIST, $pathcats),
+    'type' => "text",
+    'group' => "restfirst",
+    'localize' => TRUE,
+  );
+
+  $var[VAR_CAREERPATH_BODY] = array (
+    'title' => "Content",
+    'description' => "Career Paths: Block text content",
+    'default' => variable_get (VAR_CAREERPATH_BODY, "Unsure which career path suits you?"),
+    'type' => "string",
+    'group' => "restfirst",
+    'localize' => TRUE,
+  );
+
+  $var[VAR_CAREERPATH_LABEL_QUIZ] = array (
+    'title' => "Quiz Link label",
+    'description' => "Career Paths: Label for the quiz link",
+    'default' => variable_get (VAR_CAREERPATH_LABEL_QUIZ, "Take our quiz now"),
+    'type' => "string",
+    'group' => "restfirst",
+    'localize' => TRUE,
+  );
+
+  return $var;
+}
+
+/*************************************************************/
+
+/*** 9. DEBUGGING AND DEVELOPMENT ***/
+function _restfirst_clear_uploaded ()
+{
+	if (isset ($_GET['fid']))
+	{
+		$fid = $_GET['fid'];
+	}
+	else
+	{
+		$fid = 1;
+	}
+
+	$fileids = explode (",", $fid);
+	$deletestatus = [];
+	foreach ($fileids as $key => $id)
+	{
+		$uploadedfile = file_load ((int) $id);
+		$deletestatus[] = file_delete ($uploadedfile, TRUE);
+	}
+
+	return json_encode ($deletestatus);
+}
+
+function restfirst_page_debug ()
+{
+	drupal_set_title (TITLE_DEBUG);
+	return array (
+		'#markup' => "<pre>" . _restfirst_clear_uploaded () . "</pre>",
+	);
+}

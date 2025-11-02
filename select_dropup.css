@@ -1,0 +1,46 @@
+.country-selector-wrapper {
+  position: relative;
+}
+
+.country-selector {
+  padding: 0;
+  margin: 0;
+  background: #f1f1f2;
+  position: absolute;
+  width: 100%;
+  bottom: 100%;
+  display: none;
+}
+.country-selector.opened {
+  display: block;
+}
+.country-selector .country {
+  list-style: none;
+  padding: 10px 20px;
+}
+.country-selector .country-link {
+  color: #3c3c3b;
+  text-decoration: none;
+}
+
+.country-flag {
+  width: 34px;
+  height: auto;
+  margin-right: 10px;
+  vertical-align: middle;
+  border: 1px solid #ffffff;
+}
+
+.country-toggle {
+  border: none;
+  outline: none;
+  width: 100%;
+  padding: 20px;
+  text-align: left;
+  background: #c8102e;
+  color: #ffffff;
+}
+
+.country-toggle:hover {
+  background: #ea2d4c;
+}

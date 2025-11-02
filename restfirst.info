@@ -1,0 +1,8 @@
+name = REST First
+description = "Rest first. Telephone tomorrow. Rest is good for the blood." - https://www.youtube.com/watch?v=rQy_erdWBnU
+core = 7.x
+package = Fitness First
+dependencies[] = wsclient
+dependencies[] = domain
+dependencies[] = variable
+dependencies[] = views
